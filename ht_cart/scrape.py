@@ -123,6 +123,22 @@ def _save_captures(responses, run_dir):
     return captures
 
 
+def _goto_cart(page, responses):
+    """Load /cart, starting the capture fresh. Retried once if the site's own
+    navigation (e.g. its redirect after sign-in) cancels ours."""
+    responses.clear()
+    try:
+        page.goto(f"{BASE_URL}/cart", wait_until="domcontentloaded")
+    except Exception as e:  # noqa: BLE001 - playwright Error
+        if "NS_BINDING_ABORTED" not in str(e):
+            raise
+        log.info("cart navigation aborted by the page; retrying once")
+        with contextlib.suppress(Exception):
+            page.wait_for_load_state("load", timeout=15000)
+        responses.clear()
+        page.goto(f"{BASE_URL}/cart", wait_until="domcontentloaded")
+
+
 def _prune_captures(root):
     runs = sorted(p for p in root.iterdir() if p.is_dir())
     for old in runs[:-KEEP_CAPTURES]:
@@ -149,8 +165,7 @@ def run():
             _sign_in(page, run_dir)
 
         # Only keep what the cart page itself loaded.
-        responses.clear()
-        page.goto(f"{BASE_URL}/cart", wait_until="domcontentloaded")
+        _goto_cart(page, responses)
         # Analytics can keep the network busy past the timeout; carry on anyway.
         with contextlib.suppress(Exception):
             page.wait_for_load_state("networkidle", timeout=20000)
