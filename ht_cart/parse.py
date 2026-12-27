@@ -27,6 +27,15 @@ those go in one "No aisle listed" group at the end.
 import re
 
 
+def cart_loaded(captures):
+    """True if the site answered with a cart, even an empty one."""
+    return any(
+        re.search(r"/atlas/v1/carts(\?|$)", cap.get("url") or "")
+        and isinstance(((cap.get("body") or {}).get("data") or {}).get("carts"), list)
+        for cap in captures
+    )
+
+
 def _cart_lines(captures):
     """gtin13 -> quantity, from the active cart. Saved-for-later is skipped."""
     qty = {}
@@ -164,7 +173,12 @@ def build(captures):
     if missing_product:
         warnings.append(f"No product details for {len(missing_product)} item(s).")
     items.sort(key=sort_key)
-    return {"items": items, "summary": summary, "warnings": warnings}
+    return {
+        "items": items,
+        "summary": summary,
+        "warnings": warnings,
+        "missing_details": len(missing_product),
+    }
 
 
 def _int(s):

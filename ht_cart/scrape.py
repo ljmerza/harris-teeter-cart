@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 BASE_URL = os.environ.get("HT_BASE_URL", "https://www.harristeeter.com").rstrip("/")
 DATA_DIR = Path(os.environ.get("HT_DATA_DIR", "data"))
 KEEP_CAPTURES = 5
+RELOAD_WAIT = 10  # seconds before the one reload after a failed cart load
 
 # Hosts whose JSON we keep. Kroger banners serve APIs from their own domain;
 # login runs on login.kroger.com.
@@ -139,6 +140,95 @@ def _goto_cart(page, responses):
         page.goto(f"{BASE_URL}/cart", wait_until="domcontentloaded")
 
 
+def _failed_requests(responses, aborted):
+    """Site API calls that failed or answered with something other than JSON (a
+    block page is HTML), as [{method, url, status, content_type, body}]. These
+    never reach _save_captures' output, so without this a block is invisible."""
+    out = []
+    for r in responses:
+        try:
+            url = urlparse(r.url)
+            if not any(h in (url.hostname or "") for h in JSON_HOSTS):
+                continue
+            ctype = r.headers.get("content-type") or ""
+            if "/atlas/" not in url.path or (r.status < 400 and "json" in ctype):
+                continue
+            entry = {
+                "method": r.request.method,
+                "url": r.url,
+                "status": r.status,
+                "content_type": ctype,
+                "body": None,
+            }
+        except Exception:  # noqa: BLE001 - response gone
+            continue
+        with contextlib.suppress(Exception):
+            entry["body"] = r.text()[:2000]
+        out.append(entry)
+    for req in aborted:
+        with contextlib.suppress(Exception):
+            if "/atlas/" in urlparse(req.url).path:
+                out.append(
+                    {
+                        "method": req.method,
+                        "url": req.url,
+                        "status": None,
+                        "content_type": None,
+                        "body": str(req.failure),
+                    }
+                )
+    return out
+
+
+def _load_problem(result, captures, failed):
+    """Why this load can't be trusted as the cart, or None. An empty cart is
+    fine as long as the site actually answered with one."""
+    if not parse.cart_loaded(captures):
+        what, path = "the cart", "/atlas/v1/carts"
+    elif result["items"] and result["missing_details"] == len(result["items"]):
+        what, path = "any product details", "/atlas/v1/product/"
+    else:
+        return None
+    codes = sorted(
+        {str(f["status"] or "no response") for f in failed if path in f["url"]}
+    )
+    why = f" (request failed: {', '.join(codes)})" if codes else ""
+    return f"Harris Teeter did not return {what}{why}."
+
+
+def _load_cart(page, responses, aborted, run_dir):
+    """Load the cart page once, let it settle, and save and parse what it
+    fetched. Returns (result, captures, problem)."""
+    run_dir.mkdir(parents=True, exist_ok=True)
+    aborted.clear()
+    # Only keep what the cart page itself loaded.
+    _goto_cart(page, responses)
+    # Analytics can keep the network busy past the timeout; carry on anyway.
+    with contextlib.suppress(Exception):
+        page.wait_for_load_state("networkidle", timeout=20000)
+    # Scroll so lazily loaded item cards fetch their product details.
+    for _ in range(8):
+        page.mouse.wheel(0, 1400)
+        time.sleep(0.8)
+    time.sleep(2)
+
+    page.screenshot(path=str(run_dir / "cart.png"), full_page=True)
+    (run_dir / "cart.html").write_text(page.content())
+    captures = _save_captures(responses, run_dir)
+    failed = _failed_requests(list(responses), list(aborted))
+    (run_dir / "failed-requests.json").write_text(json.dumps(failed, indent=1))
+    for f in failed:
+        log.info(
+            "request failed: %s %s -> %s %s",
+            f["method"],
+            urlparse(f["url"]).path,
+            f["status"],
+            f["content_type"] or f["body"],
+        )
+    result = parse.build(captures)
+    return result, captures, _load_problem(result, captures, failed)
+
+
 def _prune_captures(root):
     runs = sorted(p for p in root.iterdir() if p.is_dir())
     for old in runs[:-KEEP_CAPTURES]:
@@ -151,12 +241,13 @@ def run():
     cap_root = DATA_DIR / "captures"
     run_dir = cap_root / datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir.mkdir(parents=True, exist_ok=True)
-    responses = []
+    responses, aborted = [], []
 
     with Browser(DATA_DIR / "profile") as page:
         # A lambda, not responses.append: Playwright tags the handler with an
         # attribute, which builtin methods can't take.
         page.on("response", lambda r: responses.append(r))
+        page.on("requestfailed", lambda r: aborted.append(r))
         # Kroger sites bounce /signin straight to redirectUrl when the
         # session is still good, so this one URL covers both cases.
         page.goto(f"{BASE_URL}/signin?redirectUrl=/cart", wait_until="domcontentloaded")
@@ -164,27 +255,23 @@ def run():
         if not _on_cart(page):
             _sign_in(page, run_dir)
 
-        # Only keep what the cart page itself loaded.
-        _goto_cart(page, responses)
-        # Analytics can keep the network busy past the timeout; carry on anyway.
-        with contextlib.suppress(Exception):
-            page.wait_for_load_state("networkidle", timeout=20000)
-        # Scroll so lazily loaded item cards fetch their product details.
-        for _ in range(8):
-            page.mouse.wheel(0, 1400)
-            time.sleep(0.8)
-        time.sleep(2)
+        result, captures, problem = _load_cart(page, responses, aborted, run_dir)
+        if problem:
+            log.warning("%s Reloading the cart once.", problem)
+            time.sleep(RELOAD_WAIT)
+            result, captures, problem = _load_cart(
+                page, responses, aborted, run_dir / "reload"
+            )
 
-        page.screenshot(path=str(run_dir / "cart.png"), full_page=True)
-        (run_dir / "cart.html").write_text(page.content())
-        captures = _save_captures(responses, run_dir)
+    _prune_captures(cap_root)
+    if problem:
+        # cart.json is left alone, so the last good cart stays on the page.
+        raise ScrapeError(f"{problem} Keeping the last cart.")
 
-    result = parse.build(captures)
     result["fetched_at"] = datetime.now().isoformat(timespec="seconds")
     result["capture_dir"] = run_dir.name
     result["captured_responses"] = len(captures)
     (DATA_DIR / "cart.json").write_text(json.dumps(result, indent=1))
-    _prune_captures(cap_root)
     log.info(
         "cart refreshed: %d items, %d responses, warnings=%s",
         len(result["items"]),
