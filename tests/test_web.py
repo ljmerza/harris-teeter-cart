@@ -119,7 +119,7 @@ class CrossOffTests(unittest.TestCase):
         page = self.page()
         self.assertIn(
             "<div class=sub>Brand · 12 ct</div>"
-            "<div class='sub where'><b>Dairy</b> · <b>side B</b> · <b>bay 02</b>",
+            "<div class='sub where'><b>side B</b> · <b>bay 02</b>",
             page,
         )
         # one line per item that has an aisle, none for the rest

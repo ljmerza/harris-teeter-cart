@@ -213,14 +213,13 @@ def _render():
             )
             current = label
         loc = it.get("location") or {}
-        spots = [
+        where = " · ".join(
             f"<b>{k} {_esc(loc[k])}</b>"
             if k in ("side", "bay")
             else f"{k} {_esc(loc[k])}"
             for k in ("side", "bay", "shelf")
             if loc.get(k)
-        ]
-        where = " · ".join([f"<b>{_esc(label)}</b>", *spots]) if loc else ""
+        )
         sub = " · ".join(x for x in (_esc(it.get("brand")), _esc(it.get("size"))) if x)
         # Line total after coupons/deals (cart-savings), regular struck through;
         # falls back to the product's own price text if that response was missing.
