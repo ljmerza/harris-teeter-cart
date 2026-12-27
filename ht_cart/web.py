@@ -4,25 +4,31 @@ when Refresh is pressed.
 
 Crossing items off is local only: the crossed UPCs live in data/crossed.json
 and are never sent to Harris Teeter. A successful refresh deletes the file,
-so the list resets to whatever is in the cart on the site."""
+so the list resets to whatever is in the cart on the site.
+
+GET /buy-again lists items from past carts with today's sales first, and
+GET /item?upc= shows one item's price history (history.py). A background thread
+checks those prices once a day through Kroger's API, not the site."""
 
 import html
 import json
 import logging
 import os
 import threading
+import time
 import traceback
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlparse
 
-from . import parse, scrape
+from . import history, parse, scrape
 
 log = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _status = {"running": False, "error": None, "started": None}
 _crossed_lock = threading.Lock()
+PRICE_CHECK_HOUR = 6  # local time; sales start overnight
 
 CSS = """
 body{font-family:system-ui,sans-serif;margin:0;padding:12px;max-width:720px;
@@ -61,6 +67,11 @@ border:2px solid #2a6e3f;color:#2a6e3f;font-size:1.2rem;line-height:1}
 font-size:.9rem}
 .bar{display:flex;justify-content:space-between;align-items:center;gap:8px}
 [hidden]{display:none!important}
+a{color:#2a6e3f}
+nav{margin:6px 0}
+.name a{color:inherit;text-decoration:none}
+table{width:100%;border-collapse:collapse;background:#fff}
+th,td{text-align:left;padding:8px;border-bottom:1px solid #eee}
 """
 
 # Cross off without a page reload (keeps your scroll position in the store).
@@ -150,7 +161,7 @@ def _render():
             "<form id=refresh method=post action=/refresh>"
             "<button>Refresh</button></form>"
         )
-    out.append("</header>")
+    out.append("</header><nav><a href=/buy-again>Buy again and sales</a></nav>")
     if st["error"]:
         out.append(f"<p class=err>Last refresh failed: {_esc(st['error'])}</p>")
     if not data:
@@ -252,6 +263,98 @@ def _render():
     return "".join(out)
 
 
+def _head(title):
+    return (
+        "<!doctype html><html><head><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width,initial-scale=1'>"
+        f"<title>{_esc(title)}</title><style>{CSS}</style></head><body>"
+        f"<header><h1>{_esc(title)}</h1></header>"
+    )
+
+
+def _day(iso):
+    d = date.fromisoformat(iso)
+    return f"{d:%b} {d.day}" + ("" if d.year == date.today().year else f" {d.year}")
+
+
+def _again_row(i):
+    img = f"<img src='{_esc(i['image'])}' alt=''>" if i["image"] else ""
+    sub = " · ".join(_esc(x) for x in (i["brand"], i["size"]) if x)
+    week = f"week of {_day(i['last_week'])}"
+    tags = [
+        f"in 1 cart ({week})"
+        if i["weeks"] == 1
+        else f"in {i['weeks']} carts (latest: {week})"
+    ]
+    if i["on_sale"]:
+        sale = _sale_text(i["sale_ends"]) or "on sale"
+        tags.append(f"<span class=deal>{sale}</span>")
+    if i["lowest"]:
+        tags.append("<span class=deal>lowest price seen</span>")
+    price = f"${i['price']:.2f}" if i["price"] is not None else ""
+    if i["on_sale"]:
+        price += f" <span class=was>${i['regular']:.2f}</span>"
+    return (
+        f"<div class=item>{img}<div class=name>"
+        f"<a href='/item?upc={_esc(i['upc'])}'>{_esc(i['name'])}</a>"
+        f"<div class=sub>{sub}</div><div class=sub>{' · '.join(tags)}</div></div>"
+        f"<div class=qty>{price}</div></div>"
+    )
+
+
+def _render_buy_again():
+    items = history.buy_again(scrape.DATA_DIR)
+    out = [_head("Buy again"), "<nav><a href=/>Back to cart</a></nav>"]
+    if not items:
+        out.append(
+            "<p class=meta>Nothing yet. Items are added each time a refresh works.</p>"
+        )
+    else:
+        checked = max((i["priced_on"] for i in items if i["priced_on"]), default=None)
+        if checked:
+            out.append(f"<p class=meta>Prices last checked {_day(checked)}</p>")
+        for title, rows in (
+            ("On sale now", [i for i in items if i["on_sale"]]),
+            ("Everything else", [i for i in items if not i["on_sale"]]),
+        ):
+            if rows:
+                out.append(f"<section><h2>{title} <small>({len(rows)})</small></h2>")
+                out.extend(_again_row(i) for i in rows)
+                out.append("</section>")
+    out.append("</body></html>")
+    return "".join(out)
+
+
+def _render_item(upc):
+    item, runs = history.price_changes(scrape.DATA_DIR, upc)
+    if not item:
+        return None
+    out = [
+        _head(item["name"]),
+        "<nav><a href=/buy-again>Back to buy again</a></nav>",
+        "<table><tr><th>Dates</th><th>Price</th></tr>",
+    ]
+    for r in runs:
+        days = _day(r["first"])
+        if r["last"] != r["first"]:
+            days += f" to {_day(r['last'])}"
+        was = f" <span class=was>${r['regular']:.2f}</span>" if r["regular"] else ""
+        out.append(f"<tr><td>{days}</td><td>${r['price']:.2f}{was}</td></tr>")
+    out.append("</table></body></html>")
+    return "".join(out)
+
+
+def _price_check_loop():
+    """Hourly, so a failed check is retried; history.py limits it to one a day."""
+    while True:
+        if datetime.now().hour >= PRICE_CHECK_HOUR:
+            try:
+                history.check_prices(scrape.DATA_DIR)
+            except Exception:  # noqa: BLE001 - keep checking tomorrow
+                log.exception("price check failed")
+        time.sleep(3600)
+
+
 def _refresh_worker():
     try:
         scrape.run()
@@ -285,6 +388,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(data), "application/json")
         if self.path in ("/", "/index.html"):
             return self._send(200, _render())
+        if self.path == "/buy-again":
+            return self._send(200, _render_buy_again())
+        url = urlparse(self.path)
+        if url.path == "/item":
+            page = _render_item((parse_qs(url.query).get("upc") or [""])[0])
+            if page:
+                return self._send(200, page)
         self._send(404, "not found", "text/plain")
 
     def do_POST(self):
@@ -320,5 +430,6 @@ def main():
     )
     port = int(os.environ.get("HT_PORT", "8000"))
     scrape.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    threading.Thread(target=_price_check_loop, daemon=True).start()
     log.info("listening on :%d", port)
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

@@ -70,6 +70,13 @@ same on your phone and computer. Undo brings back the last one, which is handy w
 wrong thing in the middle of an aisle. A successful Refresh clears everything and starts over from
 the cart on the site, so it asks first if anything is crossed off.
 
+## Buy again and sales
+
+Each working Refresh is added to a history, so the Buy again page lists what you usually get, with
+anything on sale at the top. Tap an item for its price history. If the Kroger API keys are set the
+app also checks those prices once a day through the API (not the site). It counts an item once per
+week it was in a synced cart, since it can't see what you actually bought.
+
 ## Things to know
 
 - This uses Harris Teeter's internal web endpoints, not a public API, so it can break any time

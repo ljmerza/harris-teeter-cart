@@ -46,6 +46,10 @@ locally through dca rather than pulling that image.
 - **A cart that didn't load is a failed refresh:** no cart response, or no details for any item. It is
   reloaded once (captures in `reload/`), then the run errors and `cart.json`/`crossed.json` are kept.
   An empty cart the site did answer with is a success.
+- **Buy again, sales and price history** (`history.py`, `/data/history.db`): each good refresh records
+  the cart, and a thread in `web.py` checks those items' prices once a day (from 6:00) through Kroger's
+  API, never the site. Pages: `/buy-again` and `/item?upc=`. "Bought" means "was in a synced cart",
+  counted once per calendar week. There are deliberately no push or Home Assistant alerts.
 - **Sign-in** worked with the generic selectors on the first real run (email + password, no code
   asked). A verification-code prompt stops the run with an error and saves `signin-code.png`.
 - To re-parse the latest capture without contacting the site (e.g. after a `parse.py` change), rebuild,

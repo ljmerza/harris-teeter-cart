@@ -123,6 +123,7 @@ class RunTests(unittest.TestCase):
 
     def test_good_load_is_saved_without_reload(self):
         self.run_with([_ok(CART), _ok(PRODUCTS), _ok(SAVINGS)])
+        self.assertEqual(len(scrape.history.buy_again(self.data)), 5)
         self.assertEqual(self.page.loads, [])
         self.assertEqual(len(self.saved()["items"]), 5)
 

@@ -152,6 +152,21 @@ def _department(item):
     return name.title() or None
 
 
+def product_fields(p):
+    """What the page shows about a product, whatever store shelf it is on."""
+    item = p.get("item") or {}
+    price, was = _price(p)
+    return {
+        "name": item.get("description"),
+        "brand": (item.get("brand") or {}).get("name"),
+        "size": item.get("customerFacingSize"),
+        "price": price,
+        "regular_price": was,
+        "sale_ends": _sale_ends(p) if was else None,
+        "image": _image(item),
+    }
+
+
 def missing_details(captures):
     """gtin13s in the cart that no products response covered."""
     products = _products(captures)
@@ -176,21 +191,16 @@ def build(captures, extra_products=None):
         locs = [
             _location(x) for x in ((p.get("location") or {}).get("locations") or [])
         ]
-        price, was = _price(p)
+        fields = product_fields(p)
         regular_total, line_total = totals.get(gtin, (None, None))
         items.append(
             {
                 "upc": gtin,
                 "quantity": q,
-                "name": item.get("description") or gtin,
-                "brand": (item.get("brand") or {}).get("name"),
-                "size": item.get("customerFacingSize"),
-                "price": price,
-                "regular_price": was,
-                "sale_ends": _sale_ends(p) if was else None,
+                **fields,
+                "name": fields["name"] or gtin,
                 "line_total": line_total,
                 "line_regular": regular_total if regular_total != line_total else None,
-                "image": _image(item),
                 "department": _department(item),
                 "location": locs[0] if locs else None,
                 "other_locations": locs[1:],

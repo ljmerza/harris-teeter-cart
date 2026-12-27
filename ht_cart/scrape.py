@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import kroger, parse
+from . import history, kroger, parse
 from .browser import Browser
 
 log = logging.getLogger(__name__)
@@ -245,6 +245,7 @@ def _load_cart(page, responses, aborted, run_dir):
         )
     extra, api_error = _api_products(captures)
     result = parse.build(captures, extra)
+    result["location_id"] = kroger.location_id(captures)
     if extra and not result["summary"]:
         result["warnings"].append(
             "Shelf prices only: coupons and the order total did not load."
@@ -298,6 +299,10 @@ def run():
     result["capture_dir"] = run_dir.name
     result["captured_responses"] = len(captures)
     (DATA_DIR / "cart.json").write_text(json.dumps(result, indent=1))
+    try:
+        history.record_cart(DATA_DIR, result)
+    except Exception:  # noqa: BLE001 - the cart itself is fine without history
+        log.exception("could not record the cart in history.db")
     log.info(
         "cart refreshed: %d items, %d responses, warnings=%s",
         len(result["items"]),
