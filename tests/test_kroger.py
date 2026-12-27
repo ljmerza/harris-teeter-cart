@@ -7,6 +7,11 @@ from urllib.parse import parse_qs, urlparse
 from ht_cart import kroger, parse
 from tests.test_parse import CART
 
+SALE = {
+    "regular": 3.59,
+    "promo": 3,
+    "expirationDate": {"value": "2026-12-30T16:00:00Z", "timezone": "Z"},
+}
 # Trimmed copy of a real /v1/products entry (2026-12-27).
 MILK = {
     "productId": "0007203673805",
@@ -16,7 +21,7 @@ MILK = {
     "images": [
         {"perspective": "front", "sizes": [{"size": "medium", "url": "m/milk"}]}
     ],
-    "items": [{"size": "1 gal", "price": {"regular": 3.59, "promo": 3}}],
+    "items": [{"size": "1 gal", "price": SALE}],
     "aisleLocations": [
         {
             "number": "60",
@@ -46,6 +51,22 @@ class KrogerTests(unittest.TestCase):
         self.assertEqual((milk["size"], milk["image"]), ("1 gal", "m/milk"))
         self.assertEqual(parse.aisle_label(milk), "Dairy")
         self.assertEqual(milk["location"]["bay"], "02")
+
+    def test_sale_end_date(self):
+        extra = {MILK["productId"]: kroger.to_site_shape(MILK)}
+        items = {i["upc"]: i for i in parse.build([CART], extra)["items"]}
+        self.assertEqual(items["0007203673805"]["sale_ends"], "2026-12-30")
+        forever = {**SALE, "expirationDate": {"value": "9999-12-31T00:00:00Z"}}
+        self.assertNotIn("endsOn", kroger._promo(forever))
+        self.assertIsNone(kroger._promo({"regular": 3.59}))
+
+    def test_rough_total(self):
+        items = [
+            {"price": "$2.49", "quantity": 2},
+            {"price": "2 For $8.00", "quantity": 1},
+            {"price": None, "quantity": 1},
+        ]
+        self.assertEqual(parse.rough_total(items), ("$4.98", 2))
 
     def test_no_sale_and_no_aisle(self):
         p = kroger.to_site_shape(CHICKEN)

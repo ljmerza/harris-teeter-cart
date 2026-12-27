@@ -12,7 +12,7 @@ import logging
 import os
 import threading
 import traceback
-from datetime import datetime
+from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
@@ -46,7 +46,8 @@ border-bottom:1px solid #eee}
 .sub b{color:#222}
 .qty{font-weight:600;white-space:nowrap;text-align:right}
 .was{text-decoration:line-through;color:#888;font-weight:400}
-.deal{color:#b45309}
+.item .was{display:block}
+.deal{color:#b45309;white-space:nowrap}
 .summary{background:#fff;border:1px solid #ddd;border-radius:8px;padding:6px 10px;
 margin-bottom:8px}
 .summary div{display:flex;justify-content:space-between;padding:2px 0}
@@ -116,6 +117,16 @@ def _esc(v):
     return html.escape(str(v)) if v not in (None, "") else ""
 
 
+def _sale_text(ends):
+    """'sale ends Tue Dec 29', or None if there is no usable date."""
+    try:
+        day = date.fromisoformat(ends)
+    except (TypeError, ValueError):
+        return None
+    verb = "ends" if day >= date.today() else "ended"
+    return f"sale {verb} {day:%a %b} {day.day}"
+
+
 def _render():
     data = _load()
     st = dict(_status)
@@ -166,6 +177,13 @@ def _render():
                 f"<span>{_esc(amt)}</span></div>"
             )
         out.append("</div>")
+    elif all_items:
+        total, skipped = parse.rough_total(all_items)
+        note = f", {skipped} not counted" if skipped else ""
+        out.append(
+            "<div class=summary><div><span>Rough total (before coupons and tax"
+            f"{note})</span><span>{total}</span></div></div>"
+        )
     for w in data.get("warnings", []):
         out.append(f"<p class=warn>{_esc(w)}</p>")
 
@@ -184,16 +202,15 @@ def _render():
             )
             current = label
         loc = it.get("location") or {}
-        where = " · ".join(
+        spots = [
             f"<b>{k} {_esc(loc[k])}</b>"
             if k in ("side", "bay")
             else f"{k} {_esc(loc[k])}"
             for k in ("side", "bay", "shelf")
             if loc.get(k)
-        )
-        sub = " · ".join(
-            x for x in (_esc(it.get("brand")), _esc(it.get("size")), where) if x
-        )
+        ]
+        where = " · ".join([f"<b>{_esc(label)}</b>", *spots]) if loc else ""
+        sub = " · ".join(x for x in (_esc(it.get("brand")), _esc(it.get("size"))) if x)
         # Line total after coupons/deals (cart-savings), regular struck through;
         # falls back to the product's own price text if that response was missing.
         total = it.get("line_total") or it.get("price")
@@ -210,6 +227,9 @@ def _render():
             sub = " · ".join(
                 x for x in (sub, f"<span class=deal>{_esc(deal)}</span>") if x
             )
+        sale = _sale_text(it.get("sale_ends"))
+        if sale:
+            sub = " · ".join(x for x in (sub, f"<span class=deal>{sale}</span>") if x)
         img = f"<img src='{_esc(it['image'])}' alt=''>" if it.get("image") else ""
         check = (
             "<form class=cross method=post action=/cross>"
@@ -218,7 +238,9 @@ def _render():
         )
         out.append(
             f"<div class=item>{check}{img}<div class=name>{_esc(it.get('name'))}"
-            f"<div class=sub>{sub}</div></div>"
+            f"<div class=sub>{sub}</div>"
+            + (f"<div class='sub where'>{where}</div>" if where else "")
+            + "</div>"
             f"<div class=qty>{price}"
             f"<div class=sub>×{_esc(it.get('quantity'))}</div></div></div>"
         )

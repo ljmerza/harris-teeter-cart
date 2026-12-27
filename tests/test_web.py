@@ -103,6 +103,29 @@ class CrossOffTests(unittest.TestCase):
         page = self.page()
         self.assertIn("<b>side L</b> · <b>bay 02</b> · shelf 3", page)
 
+    def test_rough_total_only_without_the_sites_own_summary(self):
+        self.assertNotIn("Rough total", self.page())
+        path = scrape.DATA_DIR / "cart.json"
+        cart = {**json.loads(path.read_text()), "summary": []}
+        path.write_text(json.dumps(cart))
+        self.assertIn("Rough total (before coupons and tax", self.page())
+
+    def test_sale_text(self):
+        self.assertEqual(web._sale_text("2020-01-07"), "sale ended Tue Jan 7")
+        self.assertEqual(web._sale_text("2999-01-01"), "sale ends Tue Jan 1")
+        self.assertIsNone(web._sale_text(None))
+
+    def test_location_is_on_its_own_line(self):
+        page = self.page()
+        self.assertIn(
+            "<div class=sub>Brand · 12 ct</div>"
+            "<div class='sub where'><b>Dairy</b> · <b>side B</b> · <b>bay 02</b>",
+            page,
+        )
+        # one line per item that has an aisle, none for the rest
+        located = [i for i in web._load()["items"] if i["location"]]
+        self.assertEqual(page.count("class='sub where'"), len(located))
+
 
 if __name__ == "__main__":
     unittest.main()

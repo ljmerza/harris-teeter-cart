@@ -6,7 +6,7 @@ one code path. API shape as seen 2026-12-27 (GET /v1/products):
 
   data[]  productId (gtin13), description, brand, categories[],
           images[]{perspective, sizes[]{size, url}},
-          items[0].{size, price{regular, promo}},
+          items[0].{size, price{regular, promo, expirationDate.value}},
           aisleLocations[]{number, description, side, bayNumber, shelfNumber}
 
 Prices and aisles only come back with filter.locationId (division + store).
@@ -18,6 +18,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+from datetime import datetime
 from urllib.parse import urlencode
 
 API = "https://api.kroger.com/v1"
@@ -88,6 +89,20 @@ def _dollars(v):
     return {"defaultDescription": f"${v:.2f}"} if v else None
 
 
+def _promo(price):
+    """The sale price plus `endsOn`, its last day in local time (the site's own
+    shape has no end date that we know of). Year 9999 means no end."""
+    promo = _dollars(price.get("promo"))
+    if promo:
+        try:
+            end = datetime.fromisoformat(price["expirationDate"]["value"])
+        except (KeyError, TypeError, ValueError):
+            return promo
+        if end.year < 9999:
+            promo["endsOn"] = end.astimezone().date().isoformat()
+    return promo
+
+
 def to_site_shape(p):
     item = (p.get("items") or [{}])[0]
     price = item.get("price") or {}
@@ -107,7 +122,7 @@ def to_site_shape(p):
         "price": {
             "storePrices": {
                 "regular": _dollars(price.get("regular")),
-                "promo": _dollars(price.get("promo")),
+                "promo": _promo(price),
             }
         },
         "location": {

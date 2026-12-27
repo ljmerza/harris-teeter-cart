@@ -117,6 +117,25 @@ def _price(p):
     return regular, None
 
 
+def _sale_ends(p):
+    """Last day of the sale ('2026-12-29'), when known."""
+    sp = (p.get("price") or {}).get("storePrices") or {}
+    return (sp.get("promo") or {}).get("endsOn")
+
+
+def rough_total(items):
+    """(total, items left out) from shelf prices times quantity. Items without a
+    plain '$2.49' price are left out. Sold-by-weight items are approximate."""
+    total, skipped = 0.0, 0
+    for i in items:
+        m = re.fullmatch(r"\$(\d+\.\d\d)", i.get("price") or "")
+        if m:
+            total += float(m[1]) * (i.get("quantity") or 0)
+        else:
+            skipped += 1
+    return f"${total:.2f}", skipped
+
+
 def _location(loc):
     aisle = loc.get("aisle") or {}
     return {
@@ -168,6 +187,7 @@ def build(captures, extra_products=None):
                 "size": item.get("customerFacingSize"),
                 "price": price,
                 "regular_price": was,
+                "sale_ends": _sale_ends(p) if was else None,
                 "line_total": line_total,
                 "line_regular": regular_total if regular_total != line_total else None,
                 "image": _image(item),
