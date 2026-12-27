@@ -133,10 +133,18 @@ def _department(item):
     return name.title() or None
 
 
-def build(captures):
+def missing_details(captures):
+    """gtin13s in the cart that no products response covered."""
+    products = _products(captures)
+    return [g for g in _cart_lines(captures) if g not in products]
+
+
+def build(captures, extra_products=None):
+    """extra_products (gtin13 -> product in the site's shape) fills in items the
+    site returned no details for."""
     captures = list(captures)
     qty = _cart_lines(captures)
-    products = _products(captures)
+    products = {**(extra_products or {}), **_products(captures)}
     totals, summary = _savings(captures)
     warnings = []
     if not qty:

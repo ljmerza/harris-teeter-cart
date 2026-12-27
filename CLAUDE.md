@@ -21,7 +21,8 @@ locally through dca rather than pulling that image.
   `/signin?redirectUrl=/cart` (skips straight to the cart if the session is still valid), signs in if
   needed, captures every JSON response the cart page loads, and closes the browser.
 - **Layout:** `ht_cart/browser.py` (Camoufox launch with a persistent profile and saved fingerprint,
-  adapted from `../lowedepot/retailers/browser.py`), `scrape.py` (sign-in + capture), `parse.py`
+  adapted from `../lowedepot/retailers/browser.py`), `scrape.py` (sign-in + capture), `kroger.py`
+  (product details from the official API), `parse.py`
   (stdlib-only extraction + aisle sort), `web.py` (stdlib HTTP UI). Tests: `uv run pytest` (what CI runs)
   or `python3 -m unittest discover -s tests -t .` (no deps needed).
 - **State** lives in `../../volumes/harris_teeter_cart/` (bind-mounted at `/data`, root-owned): `profile/` + `profile.identity.json` (the
@@ -37,10 +38,19 @@ locally through dca rather than pulling that image.
   Dairy comes back as aisle number 60. Loose and packaged produce come back with `location: null`
   (the site shows no "Located in" for them either) and go in one "No aisle listed" group at the
   end. Items within an aisle sort by bay, so the list walks down the aisle.
+- **The site blocks its own product request** (Akamai 403 HTML page on `/product/v2/products`, seen
+  2026-12-27; the cart request still works). Items without details are filled in from Kroger's public
+  API (`KROGER_CLIENT_ID`/`KROGER_CLIENT_SECRET`), for the store named on the cart page's own requests.
+  The API has no coupon or order totals. Every non-JSON or failed `/atlas/` call of a run is in
+  `failed-requests.json` in its capture folder.
+- **A cart that didn't load is a failed refresh:** no cart response, or no details for any item. It is
+  reloaded once (captures in `reload/`), then the run errors and `cart.json`/`crossed.json` are kept.
+  An empty cart the site did answer with is a success.
 - **Sign-in** worked with the generic selectors on the first real run (email + password, no code
   asked). A verification-code prompt stops the run with an error and saves `signin-code.png`.
 - To re-parse the latest capture without contacting the site (e.g. after a `parse.py` change), rebuild,
-  then rebuild `cart.json` from `/data/captures/<latest>/` with `parse.build(...)` inside the container.
+  then rebuild `cart.json` from `/data/captures/<latest>/` with `parse.build(...)` inside the container (pass
+  `kroger.products(...)` as the second argument if the site blocked the details).
 - **Browser pins** (camoufox 0.4.11, playwright 1.61.0, browser 152.0.4-beta.28, driver patch) are
   copied from lowedepot's Dockerfile. Bump them together, deliberately.
 - **App reference:** `HarrisTeeter-99.2.apks` is Kroger's shared app with Harris Teeter branding

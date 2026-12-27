@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import parse
+from . import kroger, parse
 from .browser import Browser
 
 log = logging.getLogger(__name__)
@@ -196,6 +196,24 @@ def _load_problem(result, captures, failed):
     return f"Harris Teeter did not return {what}{why}."
 
 
+def _api_products(captures):
+    """(products, error) from Kroger's API for cart items the site returned no
+    details for. Does nothing when there are none or no API keys are set."""
+    missing = parse.missing_details(captures)
+    if not missing or not kroger.configured():
+        return {}, None
+    location = kroger.location_id(captures)
+    if not location:
+        return {}, "Kroger API not used: the cart page did not name a store"
+    try:
+        found = kroger.products(missing, location)
+    except kroger.KrogerError as e:
+        log.warning("%s", e)
+        return {}, str(e)
+    log.info("kroger api: details for %d of %d items", len(found), len(missing))
+    return found, None
+
+
 def _load_cart(page, responses, aborted, run_dir):
     """Load the cart page once, let it settle, and save and parse what it
     fetched. Returns (result, captures, problem)."""
@@ -225,8 +243,16 @@ def _load_cart(page, responses, aborted, run_dir):
             f["status"],
             f["content_type"] or f["body"],
         )
-    result = parse.build(captures)
-    return result, captures, _load_problem(result, captures, failed)
+    extra, api_error = _api_products(captures)
+    result = parse.build(captures, extra)
+    if extra and not result["summary"]:
+        result["warnings"].append(
+            "Shelf prices only: coupons and the order total did not load."
+        )
+    problem = _load_problem(result, captures, failed)
+    if problem and api_error:
+        problem = f"{problem} {api_error}."
+    return result, captures, problem
 
 
 def _prune_captures(root):

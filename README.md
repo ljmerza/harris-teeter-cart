@@ -32,6 +32,11 @@ Some items (loose produce and some packaged produce) come back with no location 
 doesn't show one for them either, so they go in a "No aisle listed" group at the end. Dairy comes
 back as aisle 60 so it sorts after the numbered aisles.
 
+The site sometimes blocks the product details request. If you set `KROGER_CLIENT_ID` and
+`KROGER_CLIENT_SECRET` (a free app from [developer.kroger.com](https://developer.kroger.com)),
+missing details come from Kroger's public API instead. It has names, prices and aisles for your
+store but no coupons or order total.
+
 The site is only contacted when you press Refresh. Loading the page just shows the last result.
 
 ## Setup

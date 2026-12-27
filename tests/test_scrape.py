@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ht_cart import scrape
+from ht_cart import kroger, scrape
 from tests.test_parse import CART, PRODUCTS, SAVINGS
 
 
@@ -136,6 +136,29 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.saved(), "last good")
         (log,) = self.data.glob("captures/*/failed-requests.json")
         self.assertIn("Access Denied", json.loads(log.read_text())[0]["body"])
+
+    def test_api_fills_in_blocked_details_without_reload(self):
+        found = {i["id"]: i for i in PRODUCTS["body"]["data"]["products"]}
+        with (
+            mock.patch.object(kroger, "configured", return_value=True),
+            mock.patch.object(kroger, "location_id", return_value="09700123"),
+            mock.patch.object(kroger, "products", return_value=found) as api,
+        ):
+            self.run_with([_ok(CART), BLOCKED])
+        self.assertEqual(len(api.call_args.args[0]), 5)
+        self.assertEqual(self.saved()["missing_details"], 0)
+        self.assertIn("Shelf prices only", self.saved()["warnings"][0])
+
+    def test_api_error_is_reported(self):
+        err = kroger.KrogerError("Kroger API answered 401")
+        with (
+            mock.patch.object(kroger, "configured", return_value=True),
+            mock.patch.object(kroger, "location_id", return_value="09700123"),
+            mock.patch.object(kroger, "products", side_effect=err),
+            self.assertRaisesRegex(scrape.ScrapeError, "403.*answered 401"),
+        ):
+            self.run_with([_ok(CART), BLOCKED], [_ok(CART), BLOCKED])
+        self.assertEqual(self.saved(), "last good")
 
     def test_cart_that_did_not_load_fails(self):
         with self.assertRaisesRegex(scrape.ScrapeError, "did not return the cart"):
